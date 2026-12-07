@@ -5,11 +5,14 @@ import { useSyncExternalStore } from "react";
 const subscribe = () => () => {};
 
 /**
- * Sends the open page's address, plus its recipe data (schema.org JSON-LD),
- * so sites that block our server still import from the person's own browser.
+ * Sends the open page's address, plus its recipe data (schema.org JSON-LD) or
+ * its visible text, so sites that block our server still import from the
+ * person's own browser.
  */
 export function bookmarklet(origin: string) {
-  const code = `(()=>{var b=[].slice.call(document.querySelectorAll('script[type="application/ld+json"]')).map(function(s){return s.textContent}).filter(function(t){return /Recipe/.test(t)});location.href='${origin}/?url='+encodeURIComponent(location.href)+(b.length?'#ld='+encodeURIComponent(JSON.stringify(b)):'')})()`;
+  // No recipe data on the page (or it's built by JavaScript): send the text
+  // the person can see instead, for Claude to read.
+  const code = `(()=>{var b=[].slice.call(document.querySelectorAll('script[type="application/ld+json"]')).map(function(s){return s.textContent}).filter(function(t){return /Recipe/.test(t)});var h=b.length?'#ld='+encodeURIComponent(JSON.stringify(b)):'#text='+encodeURIComponent((document.body.innerText||'').slice(0,100000));location.href='${origin}/?url='+encodeURIComponent(location.href)+h})()`;
   return `javascript:${code}`;
 }
 

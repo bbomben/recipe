@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { importRecipe, recipeFromBlocks, type ImportResult } from "@/lib/import";
+import { importRecipe, recipeFromBlocks, recipeFromText, type ImportResult } from "@/lib/import";
 import { IMAGE_TYPES, recipeFromFiles, type UploadFile } from "@/lib/import/upload";
 
 export async function saveLink(formData: FormData) {
@@ -34,11 +34,20 @@ export async function saveLink(formData: FormData) {
 
   // The bookmark button sends the page's recipe data along, for sites that
   // block our server. It is the person's own copy of a page they have open.
+  // With no recipe data, it sends the page's text for Claude to read.
   const fromPage = pageBlocks(formData.get("ld"));
   const recipe = fromPage ? recipeFromBlocks(fromPage) : undefined;
-  const result: ImportResult = recipe
-    ? { ok: true, recipe, finalUrl: url.toString(), method: "jsonld" }
-    : await importRecipe(url.toString());
+  const text = pageTextField(formData.get("text"));
+  const result: ImportResult =
+    (recipe && {
+      ok: true,
+      recipe,
+      finalUrl: url.toString(),
+      method: "jsonld",
+      nutritionFromSite: Boolean(recipe.nutrition),
+    }) ||
+    (text && (await recipeFromText(url.toString(), text))) ||
+    (await importRecipe(url.toString()));
 
   const source = new URL(result.finalUrl);
   const base = {
@@ -51,7 +60,8 @@ export async function saveLink(formData: FormData) {
     ? {
         ...base,
         ...result.recipe,
-        nutrition_source: result.recipe.nutrition ? "site" : null,
+        // Null shows as an estimate.
+        nutrition_source: result.recipe.nutrition && result.nutritionFromSite ? "site" : null,
         import_method: result.method,
       }
     : {
@@ -67,6 +77,13 @@ export async function saveLink(formData: FormData) {
   revalidatePath("/");
   revalidatePath(`/r/${saved.data.id}`);
   redirect(`/r/${saved.data.id}${result.ok ? "" : `?partial=${result.blocked ? "blocked" : "1"}`}`);
+}
+
+/** The page text the bookmark button sent, if any. */
+function pageTextField(raw: FormDataEntryValue | null): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim().slice(0, 150_000);
+  return text.length >= 200 ? text : undefined;
 }
 
 /** The bookmark button's JSON-LD blocks, if it sent any. */
@@ -114,8 +131,9 @@ export async function uploadRecipe(formData: FormData) {
       source_url: null,
       source_name: pdf ? "your PDF" : files.length > 1 ? "your photos" : "your photo",
       ...result.recipe,
-      nutrition_source: null,
-      import_method: "upload",
+      // A printed nutrition panel counts as the source; otherwise it's an estimate.
+      nutrition_source: result.recipe.nutrition && result.nutritionFromRecipe ? "site" : null,
+      import_method: "ai",
     })
     .select("id")
     .single();

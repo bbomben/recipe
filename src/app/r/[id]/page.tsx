@@ -73,12 +73,12 @@ export default async function RecipePage({
         <p className="brut-box bg-[var(--butter)] p-4">
           We saved the link, but {r.source_name} blocks automatic imports. Open the recipe in your browser and use
           the + Saltbox bookmark button (see the bottom of the home page): it reads the recipe from the page
-          you&apos;re looking at and fills this one in.
+          you&apos;re looking at and fills this one in. A screenshot upload works too.
         </p>
       ) : partial ? (
         <p className="brut-box bg-[var(--butter)] p-4">
-          We saved the link, but this site doesn&apos;t share its recipe in a format we can read yet. Smarter
-          reading for sites like this is coming next.
+          We saved the link, but couldn&apos;t find a recipe on that page. If you can see one, open it in your
+          browser and use the + Saltbox bookmark button, or upload a screenshot from the home page.
         </p>
       ) : null}
 

@@ -10,6 +10,12 @@ export class BlockedError extends Error {
   }
 }
 
+/** Not a public web address; nobody should fetch it. */
+export class NotPublicError extends Error {}
+
+/** Bot walls that answer with an ordinary status but no recipe. */
+const CHALLENGE = /<title>\s*(just a moment|attention required|access denied|verifying you are human|are you a robot|pardon our interruption)|captcha-delivery\.com|_incapsula_resource|px-captcha|cf-chl-|challenge-platform/i;
+
 function isPrivate(ip: string) {
   if (isIP(ip) === 6) {
     const v = ip.toLowerCase();
@@ -28,10 +34,12 @@ function isPrivate(ip: string) {
 }
 
 async function assertPublic(url: URL) {
-  if (!/^https?:$/.test(url.protocol)) throw new Error("Only web links are supported.");
-  const addrs = await lookup(url.hostname, { all: true });
+  if (!/^https?:$/.test(url.protocol)) throw new NotPublicError("Only web links are supported.");
+  const addrs = await lookup(url.hostname, { all: true }).catch(() => {
+    throw new NotPublicError("Couldn't find that site.");
+  });
   if (!addrs.length || addrs.some((a) => isPrivate(a.address))) {
-    throw new Error("That address isn't reachable.");
+    throw new NotPublicError("That address isn't reachable.");
   }
 }
 
@@ -56,7 +64,12 @@ export async function fetchPage(input: string): Promise<{ html: string; finalUrl
       url = new URL(loc, url);
       continue;
     }
-    if (res.headers.get("cf-mitigated") === "challenge" || ((res.status === 403 || res.status === 503) && res.headers.get("server")?.toLowerCase() === "cloudflare")) {
+    // Cloudflare, Akamai, DataDome, Sucuri and the like answer bots with
+    // 401/403/429, or 503 with a challenge page.
+    if (res.headers.get("cf-mitigated") === "challenge" || [401, 403, 429].includes(res.status)) {
+      throw new BlockedError();
+    }
+    if (res.status === 503 && /cloudflare|akamai|sucuri|datadome/i.test(res.headers.get("server") ?? "")) {
       throw new BlockedError();
     }
     if (!res.ok) throw new Error(`The site answered ${res.status}.`);
@@ -73,6 +86,7 @@ export async function fetchPage(input: string): Promise<{ html: string; finalUrl
     }
     reader.cancel().catch(() => {});
     const html = new TextDecoder().decode(Buffer.concat(chunks));
+    if (CHALLENGE.test(html.slice(0, 20_000)) && !/application\/ld\+json/i.test(html)) throw new BlockedError();
     return { html, finalUrl: url.toString() };
   }
   throw new Error("Too many redirects.");

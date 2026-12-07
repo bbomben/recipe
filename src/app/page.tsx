@@ -7,8 +7,9 @@ import { UploadForm } from "./upload-form";
 
 // Per-user pages render on request.
 export const instant = false;
-// Reading an uploaded recipe with Claude can take a while.
-export const maxDuration = 120;
+// Reading a recipe with Claude (uploads, and links with no recipe data or that
+// block our server) can take a minute or two.
+export const maxDuration = 300;
 
 const ERRORS: Record<string, string> = {
   url: "That doesn't look like a link.",

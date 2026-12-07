@@ -5,6 +5,7 @@ import { uploadRecipe } from "./actions";
 
 const LIMIT = 4_400_000;
 const LONG_EDGE = 2000;
+const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"];
 
 /** Phone photos run 3–6 MB each; 2000px JPEG keeps the text sharp at a fraction. */
 async function shrink(file: File): Promise<File> {
@@ -35,6 +36,10 @@ export function UploadForm() {
     setProblem("");
     if (!list?.length) return;
     const files = await Promise.all([...list].map(shrink));
+    if (files.some((f) => !ACCEPTED.includes(f.type))) {
+      setProblem("This browser can't open that photo format (HEIC). Export it as a JPEG, or upload from your phone.");
+      return;
+    }
     if (files.reduce((n, f) => n + f.size, 0) > LIMIT) {
       setProblem("That's too big to send. Try fewer photos, or a smaller PDF (under 4 MB).");
       return;
