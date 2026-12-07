@@ -20,6 +20,17 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Recipe reading keys
+
+Links with schema.org recipe data import without any key. Photos, PDFs, pages
+without recipe data and sites that block our server need an AI key, set in
+Vercel under Settings, Environment Variables (redeploy after adding one):
+
+- `GEMINI_API_KEY`: free, from aistudio.google.com/apikey. Used first. On the
+  free tier Google may use what's sent to improve its products.
+- `GEMINI_MODEL`: optional, if Google retires the default `gemini-3.5-flash`.
+- `ANTHROPIC_API_KEY`: paid alternative, used when no Gemini key is set.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
