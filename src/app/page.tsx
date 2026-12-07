@@ -1,6 +1,8 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { saveLink } from "./actions";
 import { signOut } from "./login/actions";
+import { PasteForm } from "./paste-form";
+import { Bookmarklet } from "./bookmarklet";
 
 // Per-user pages render on request.
 export const instant = false;
@@ -8,15 +10,15 @@ export const instant = false;
 export default async function Home({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; saved?: string; url?: string; text?: string }>;
+  searchParams: Promise<{ error?: string; url?: string; text?: string }>;
 }) {
-  const { error, saved, url, text } = await searchParams;
+  const { error, url, text } = await searchParams;
   // Links shared into the app arrive as ?url= or inside ?text=.
   const shared = url ?? text?.match(/https?:\/\/\S+/)?.[0] ?? "";
   const supabase = await createClient();
   const { data: recipes } = await supabase
     .from("recipes")
-    .select("id, title, source_name, source_url, created_at")
+    .select("id, title, source_name, total_minutes, ingredients")
     .order("created_at", { ascending: false });
 
   return (
@@ -28,44 +30,29 @@ export default async function Home({
         </form>
       </header>
 
-      <form action={saveLink} className="flex flex-col gap-3">
-        <label htmlFor="url" className="font-mono text-sm uppercase">
-          Paste a recipe link
-        </label>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <input
-            id="url"
-            name="url"
-            type="url"
-            inputMode="url"
-            required
-            autoFocus
-            defaultValue={shared}
-            placeholder="https://…"
-            className="brut-input flex-1"
-          />
-          <button type="submit" className="brut-button">
-            Save
-          </button>
-        </div>
+      <div className="flex flex-col gap-3">
+        <PasteForm shared={shared} />
         {error && (
           <p className="font-mono text-sm text-[var(--ember)]">
             {error === "url" ? "That doesn't look like a link." : "Couldn't save that one. Try again."}
           </p>
         )}
-        {saved && <p className="font-mono text-sm">Saved.</p>}
-      </form>
+      </div>
 
       <section className="flex flex-col gap-4">
         <h2 className="font-mono text-sm uppercase">Your recipes ({recipes?.length ?? 0})</h2>
         {recipes?.length ? (
-          <ul className="flex flex-col gap-3">
+          <ul className="grid gap-4 sm:grid-cols-2">
             {recipes.map((r) => (
-              <li key={r.id} className="brut-box p-4">
-                <p className="text-xl font-bold capitalize">{r.title}</p>
-                <a href={r.source_url ?? "#"} className="font-mono text-sm underline" target="_blank" rel="noreferrer">
-                  {r.source_name}
-                </a>
+              <li key={r.id}>
+                <Link href={`/r/${r.id}`} className="brut-box flex h-full flex-col gap-2 p-4 hover:bg-[var(--butter)]">
+                  <span className="text-xl font-bold leading-snug">{r.title}</span>
+                  <span className="mt-auto font-mono text-xs uppercase">
+                    {[r.source_name, r.ingredients?.length ? `${r.ingredients.length} ingr.` : null, r.total_minutes ? `${r.total_minutes} min` : null]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>
@@ -73,6 +60,8 @@ export default async function Home({
           <p className="brut-box bg-[var(--butter)] p-6">Nothing saved yet. Paste your first link above.</p>
         )}
       </section>
+
+      <Bookmarklet />
     </main>
   );
 }

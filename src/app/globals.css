@@ -56,3 +56,17 @@ body {
   transform: translate(5px, 5px);
   box-shadow: 0 0 0 var(--ink);
 }
+
+.brut-step {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 3px solid var(--ink);
+  background: #fffaf2;
+  font-weight: 900;
+  box-shadow: 3px 3px 0 var(--ink);
+  cursor: pointer;
+}
+.brut-step:active {
+  transform: translate(3px, 3px);
+  box-shadow: none;
+}
