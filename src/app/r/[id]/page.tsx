@@ -69,12 +69,18 @@ export default async function RecipePage({
         )}
       </header>
 
-      {partial && (
+      {partial === "blocked" ? (
+        <p className="brut-box bg-[var(--butter)] p-4">
+          We saved the link, but {r.source_name} blocks automatic imports. Open the recipe in your browser and use
+          the + Saltbox bookmark button (see the bottom of the home page): it reads the recipe from the page
+          you&apos;re looking at and fills this one in.
+        </p>
+      ) : partial ? (
         <p className="brut-box bg-[var(--butter)] p-4">
           We saved the link, but this site doesn&apos;t share its recipe in a format we can read yet. Smarter
           reading for sites like this is coming next.
         </p>
-      )}
+      ) : null}
 
       {r.ingredients?.length > 0 && <Ingredients items={r.ingredients} servings={r.servings} />}
 

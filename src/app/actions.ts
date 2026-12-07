@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { importRecipe } from "@/lib/import";
+import { importRecipe, recipeFromBlocks, type ImportResult } from "@/lib/import";
 
 export async function saveLink(formData: FormData) {
   const raw = String(formData.get("url") ?? "").trim();
@@ -24,19 +24,28 @@ export async function saveLink(formData: FormData) {
 
   const { data: existing } = await supabase
     .from("recipes")
-    .select("id")
+    .select("id, import_method")
     .eq("owner_id", user.id)
     .eq("source_url", url.toString())
     .maybeSingle();
-  if (existing) redirect(`/r/${existing.id}`);
+  // A link saved before without its recipe gets another try; a full one is done.
+  if (existing && existing.import_method !== "manual") redirect(`/r/${existing.id}`);
 
-  const result = await importRecipe(url.toString());
+  // The bookmark button sends the page's recipe data along, for sites that
+  // block our server. It is the person's own copy of a page they have open.
+  const fromPage = pageBlocks(formData.get("ld"));
+  const recipe = fromPage ? recipeFromBlocks(fromPage) : undefined;
+  const result: ImportResult = recipe
+    ? { ok: true, recipe, finalUrl: url.toString(), method: "jsonld" }
+    : await importRecipe(url.toString());
+
   const source = new URL(result.finalUrl);
   const base = {
     owner_id: user.id,
     source_url: url.toString(),
     source_name: source.hostname.replace(/^www\./, ""),
   };
+  if (existing && !result.ok) redirect(`/r/${existing.id}?partial=${result.blocked ? "blocked" : "1"}`);
   const row = result.ok
     ? {
         ...base,
@@ -50,10 +59,26 @@ export async function saveLink(formData: FormData) {
         import_method: "manual",
       };
 
-  const { data, error } = await supabase.from("recipes").insert(row).select("id").single();
-  if (error || !data) redirect("/?error=save");
+  const saved = existing
+    ? await supabase.from("recipes").update(row).eq("id", existing.id).select("id").single()
+    : await supabase.from("recipes").insert(row).select("id").single();
+  if (saved.error || !saved.data) redirect("/?error=save");
   revalidatePath("/");
-  redirect(`/r/${data.id}${result.ok ? "" : "?partial=1"}`);
+  revalidatePath(`/r/${saved.data.id}`);
+  redirect(`/r/${saved.data.id}${result.ok ? "" : `?partial=${result.blocked ? "blocked" : "1"}`}`);
+}
+
+/** The bookmark button's JSON-LD blocks, if it sent any. */
+function pageBlocks(raw: FormDataEntryValue | null): string[] | undefined {
+  if (typeof raw !== "string" || !raw || raw.length > 1_000_000) return undefined;
+  try {
+    const blocks: unknown = JSON.parse(raw);
+    if (!Array.isArray(blocks)) return undefined;
+    const strings = blocks.filter((b): b is string => typeof b === "string");
+    return strings.length ? strings : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function deleteRecipe(formData: FormData) {

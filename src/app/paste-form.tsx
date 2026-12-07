@@ -21,12 +21,27 @@ function Status() {
 /** Paste box: saves as soon as a link is pasted, shared in, or sent by the bookmark button. */
 export function PasteForm({ shared }: { shared: string }) {
   const form = useRef<HTMLFormElement>(null);
+  const ld = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    // The bookmark button puts the page's recipe data after #ld=, which never
+    // reaches the server in the address; it goes in the form instead.
+    const hash = window.location.hash;
+    if (hash.startsWith("#ld=") && ld.current) {
+      try {
+        ld.current.value = decodeURIComponent(hash.slice(4));
+      } catch {}
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
     if (shared) form.current?.requestSubmit();
   }, [shared]);
+  // Page data belongs to the link it came with, not to one typed in later.
+  const forget = () => {
+    if (ld.current) ld.current.value = "";
+  };
 
   return (
     <form ref={form} action={saveLink} className="flex flex-col gap-3">
+      <input ref={ld} type="hidden" name="ld" />
       <label htmlFor="url" className="font-mono text-sm uppercase">
         Paste a recipe link
       </label>
@@ -41,10 +56,12 @@ export function PasteForm({ shared }: { shared: string }) {
           defaultValue={shared}
           placeholder="https://…"
           className="brut-input flex-1"
+          onChange={forget}
           onPaste={(e) => {
             const text = e.clipboardData.getData("text").trim();
             if (/^https?:\/\//.test(text)) {
               e.preventDefault();
+              forget();
               e.currentTarget.value = text;
               form.current?.requestSubmit();
             }

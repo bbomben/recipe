@@ -3,6 +3,13 @@ import { isIP } from "node:net";
 
 const MAX_BYTES = 3_000_000;
 
+/** The site put a bot check (Cloudflare and the like) in front of the page. */
+export class BlockedError extends Error {
+  constructor() {
+    super("This site blocks automatic imports.");
+  }
+}
+
 function isPrivate(ip: string) {
   if (isIP(ip) === 6) {
     const v = ip.toLowerCase();
@@ -48,6 +55,9 @@ export async function fetchPage(input: string): Promise<{ html: string; finalUrl
       if (!loc) throw new Error("The site redirected nowhere.");
       url = new URL(loc, url);
       continue;
+    }
+    if (res.headers.get("cf-mitigated") === "challenge" || ((res.status === 403 || res.status === 503) && res.headers.get("server")?.toLowerCase() === "cloudflare")) {
+      throw new BlockedError();
     }
     if (!res.ok) throw new Error(`The site answered ${res.status}.`);
     const reader = res.body?.getReader();
