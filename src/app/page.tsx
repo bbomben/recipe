@@ -3,9 +3,23 @@ import { createClient } from "@/lib/supabase/server";
 import { signOut } from "./login/actions";
 import { PasteForm } from "./paste-form";
 import { Bookmarklet } from "./bookmarklet";
+import { UploadForm } from "./upload-form";
 
 // Per-user pages render on request.
 export const instant = false;
+// Reading an uploaded recipe with Claude can take a while.
+export const maxDuration = 120;
+
+const ERRORS: Record<string, string> = {
+  url: "That doesn't look like a link.",
+  "upload-empty": "Pick a photo or PDF to upload.",
+  "upload-type": "Upload up to 6 photos (JPEG, PNG, WebP, GIF) or a PDF.",
+  "upload-size": "That's too big to send. Try fewer photos, or a smaller PDF (under 4 MB).",
+  "upload-setup": "Uploads aren't switched on yet: the site needs its Anthropic API key.",
+  "upload-notrecipe": "Couldn't find a recipe in that. Try a clearer photo of the whole recipe.",
+  "upload-unreadable": "Couldn't read a recipe from that. Try a clearer or closer photo.",
+  "upload-busy": "The recipe reader is busy. Try again in a minute.",
+};
 
 export default async function Home({
   searchParams,
@@ -32,10 +46,9 @@ export default async function Home({
 
       <div className="flex flex-col gap-3">
         <PasteForm shared={shared} />
+        <UploadForm />
         {error && (
-          <p className="font-mono text-sm text-[var(--ember)]">
-            {error === "url" ? "That doesn't look like a link." : "Couldn't save that one. Try again."}
-          </p>
+          <p className="font-mono text-sm text-[var(--ember)]">{ERRORS[error] ?? "Couldn't save that one. Try again."}</p>
         )}
       </div>
 

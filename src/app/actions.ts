@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { importRecipe, recipeFromBlocks, type ImportResult } from "@/lib/import";
+import { IMAGE_TYPES, recipeFromFiles, type UploadFile } from "@/lib/import/upload";
 
 export async function saveLink(formData: FormData) {
   const raw = String(formData.get("url") ?? "").trim();
@@ -79,6 +80,48 @@ function pageBlocks(raw: FormDataEntryValue | null): string[] | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Vercel turns away requests over 4.5 MB; the page shrinks photos to fit. */
+const MAX_UPLOAD_BYTES = 4_400_000;
+const MAX_FILES = 6;
+
+/** Save a recipe read from photos or PDFs the person uploaded. */
+export async function uploadRecipe(formData: FormData) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  const entries = formData.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+  const allowed = [...IMAGE_TYPES, "application/pdf"] as string[];
+  if (!entries.length) redirect("/?error=upload-empty");
+  if (entries.length > MAX_FILES || entries.some((f) => !allowed.includes(f.type))) redirect("/?error=upload-type");
+  if (entries.reduce((n, f) => n + f.size, 0) > MAX_UPLOAD_BYTES) redirect("/?error=upload-size");
+
+  const files: UploadFile[] = await Promise.all(
+    entries.map(async (f) => ({ name: f.name, type: f.type, data: Buffer.from(await f.arrayBuffer()) })),
+  );
+  const result = await recipeFromFiles(files);
+  if (!result.ok) redirect(`/?error=upload-${result.reason}`);
+
+  const pdf = files.some((f) => f.type === "application/pdf");
+  const { data, error } = await supabase
+    .from("recipes")
+    .insert({
+      owner_id: user.id,
+      source_url: null,
+      source_name: pdf ? "your PDF" : files.length > 1 ? "your photos" : "your photo",
+      ...result.recipe,
+      nutrition_source: null,
+      import_method: "upload",
+    })
+    .select("id")
+    .single();
+  if (error || !data) redirect("/?error=save");
+  revalidatePath("/");
+  redirect(`/r/${data.id}`);
 }
 
 export async function deleteRecipe(formData: FormData) {
