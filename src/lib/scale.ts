@@ -81,6 +81,63 @@ function settle(qty: number, unit: UnitKey): { qty: number; unit: UnitKey | "pin
   return { qty, unit };
 }
 
+/** Things counted by the piece, singular to plural. */
+const COUNTABLE: Record<string, string> = {
+  egg: "eggs", yolk: "yolks", white: "whites", clove: "cloves", can: "cans", jar: "jars", onion: "onions",
+  shallot: "shallots", banana: "bananas", tomato: "tomatoes", potato: "potatoes", lemon: "lemons", lime: "limes",
+  orange: "oranges", apple: "apples", pear: "pears", peach: "peaches", carrot: "carrots", pepper: "peppers",
+  jalapeño: "jalapeños", jalapeno: "jalapenos", avocado: "avocados", cucumber: "cucumbers", leaf: "leaves",
+  stalk: "stalks", sprig: "sprigs", slice: "slices", strip: "strips", fillet: "fillets", breast: "breasts",
+  thigh: "thighs", sheet: "sheets", stick: "sticks", package: "packages", packet: "packets", bunch: "bunches",
+  head: "heads", tortilla: "tortillas", bagel: "bagels", bun: "buns", date: "dates",
+};
+const SINGULAR = Object.fromEntries(Object.entries(COUNTABLE).map(([one, more]) => [more, one]));
+
+/** Tablespoons of beaten egg, yolk or white in one large egg. */
+const EGG_TBSP = { egg: 3, yolk: 1, white: 2 } as const;
+type EggPart = keyof typeof EGG_TBSP;
+
+/**
+ * Make the counted noun agree with the amount ("¼ egg", "2 cans"). Only the
+ * words before any "(" or "," are looked at, and only known nouns change, so
+ * "2 large eggs" works and adjectives are left alone.
+ */
+function countNoun(text: string, many: boolean): { words: string; kind?: EggPart } {
+  const head = text.split(/[(,]/)[0];
+  const tokens = [...head.matchAll(/\p{L}+/gu)].slice(0, 4);
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i][0];
+    const lower = tok.toLowerCase();
+    const one = COUNTABLE[lower] ? lower : SINGULAR[lower];
+    if (!one) continue;
+    const next = tokens[i + 1]?.[0].toLowerCase();
+    // "egg yolks": the yolk is what's counted. A white is only an egg white.
+    if (one === "egg" && next && /^(yolk|white)s?$/.test(next)) continue;
+    if (one === "white" && tokens[i - 1]?.[0].toLowerCase() !== "egg") continue;
+    let word = many ? COUNTABLE[one] : one;
+    if (tok[0] !== tok[0].toLowerCase()) word = word[0].toUpperCase() + word.slice(1);
+    const at = tokens[i].index!;
+    const kind = one in EGG_TBSP ? (one as EggPart) : undefined;
+    return { words: text.slice(0, at) + word + text.slice(at + tok.length), kind };
+  }
+  return { words: text };
+}
+
+/** You can't crack a quarter of an egg: say how much of a beaten one to use. */
+function eggHint(qty: number, kind: EggPart) {
+  const whole = Math.floor(qty + 1e-9);
+  const part = qty - whole;
+  if (part < 1e-6) return "";
+  const t = settle(part * EGG_TBSP[kind], "tbsp");
+  if (t.unit === "pinch") return "";
+  const n = fmt(t.qty, UNITS[t.unit].grid);
+  const measure = `${n} ${UNITS[t.unit].words[parse(n) > 1 ? 1 : 0]}`;
+  const name = kind === "egg" ? "egg" : `egg ${kind}`;
+  return whole
+    ? ` — use ${whole}, then beat 1 more ${name} and use ${measure}`
+    : ` — beat 1 ${name} and use ${measure}`;
+}
+
 export function scaleLine(text: string, factor: number) {
   if (factor === 1) return text;
   const re = /^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?(?:\s*[½⅓⅔¼¾⅛])?|[½⅓⅔¼¾⅛])(\s*[-–]\s*(\d+(?:\.\d+)?))?/;
@@ -96,8 +153,13 @@ export function scaleLine(text: string, factor: number) {
 
   if (!key) {
     // A count ("2 eggs"): keep the words, with one space after the number.
-    const amount = `${fmt(a)}${b !== null ? `–${fmt(b)}` : ""}`;
-    return /^[\p{L}(]/u.test(after) ? `${amount} ${after}` : `${amount}${rest}`;
+    const qa = fmt(a);
+    const amount = `${qa}${b !== null ? `–${fmt(b)}` : ""}`;
+    if (!/^[\p{L}(]/u.test(after)) return `${amount}${rest}`;
+    const many = b !== null || parse(qa) > 1;
+    const { words, kind } = countNoun(after, many);
+    const hint = b === null && kind ? eggHint(parse(qa), kind) : "";
+    return `${amount} ${words}${hint}`;
   }
 
   const written = after.match(UNITS[key].re)![0];
