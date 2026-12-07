@@ -172,3 +172,23 @@ export function pageTitle(html: string): string | undefined {
   const og = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i)?.[1];
   return clean(og ?? html.match(/<title[^>]*>([^<]+)/i)?.[1]) || undefined;
 }
+
+/**
+ * The readable text of a page, for the AI model to read when it has no recipe data:
+ * scripts, styles, menus and footers out, block breaks kept as new lines.
+ */
+export function pageText(html: string): string {
+  const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html;
+  const text = body
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|iframe|template|nav|footer|aside|form)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)[^>]*>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "\n- ")
+    .split("\n")
+    .map(clean)
+    .filter(Boolean)
+    .join("\n");
+  // Long pages are mostly comments after the recipe; 150k characters is
+  // about 40k tokens, far more than any recipe needs.
+  return text.slice(0, 150_000);
+}

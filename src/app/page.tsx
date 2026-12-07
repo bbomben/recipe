@@ -7,15 +7,16 @@ import { UploadForm } from "./upload-form";
 
 // Per-user pages render on request.
 export const instant = false;
-// Reading an uploaded recipe with Claude can take a while.
-export const maxDuration = 120;
+// Reading a recipe with the AI model (uploads, and links with no recipe data or that
+// block our server) can take a minute or two.
+export const maxDuration = 300;
 
 const ERRORS: Record<string, string> = {
   url: "That doesn't look like a link.",
   "upload-empty": "Pick a photo or PDF to upload.",
   "upload-type": "Upload up to 6 photos (JPEG, PNG, WebP, GIF) or a PDF.",
   "upload-size": "That's too big to send. Try fewer photos, or a smaller PDF (under 4 MB).",
-  "upload-setup": "Uploads aren't switched on yet: the site needs its Anthropic API key.",
+  "upload-setup": "Uploads aren't switched on yet: the site needs its Gemini API key.",
   "upload-notrecipe": "Couldn't find a recipe in that. Try a clearer photo of the whole recipe.",
   "upload-unreadable": "Couldn't read a recipe from that. Try a clearer or closer photo.",
   "upload-busy": "The recipe reader is busy. Try again in a minute.",

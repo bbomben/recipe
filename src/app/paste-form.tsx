@@ -22,13 +22,16 @@ function Status() {
 export function PasteForm({ shared }: { shared: string }) {
   const form = useRef<HTMLFormElement>(null);
   const ld = useRef<HTMLInputElement>(null);
+  const text = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    // The bookmark button puts the page's recipe data after #ld=, which never
-    // reaches the server in the address; it goes in the form instead.
+    // The bookmark button puts the page's recipe data after #ld= (or its text
+    // after #text=), which never reaches the server in the address; it goes
+    // in the form instead.
     const hash = window.location.hash;
-    if (hash.startsWith("#ld=") && ld.current) {
+    const field = hash.startsWith("#ld=") ? ld.current : hash.startsWith("#text=") ? text.current : null;
+    if (field) {
       try {
-        ld.current.value = decodeURIComponent(hash.slice(4));
+        field.value = decodeURIComponent(hash.slice(hash.indexOf("=") + 1));
       } catch {}
       history.replaceState(null, "", window.location.pathname + window.location.search);
     }
@@ -37,11 +40,13 @@ export function PasteForm({ shared }: { shared: string }) {
   // Page data belongs to the link it came with, not to one typed in later.
   const forget = () => {
     if (ld.current) ld.current.value = "";
+    if (text.current) text.current.value = "";
   };
 
   return (
     <form ref={form} action={saveLink} className="flex flex-col gap-3">
       <input ref={ld} type="hidden" name="ld" />
+      <input ref={text} type="hidden" name="text" />
       <label htmlFor="url" className="font-mono text-sm uppercase">
         Paste a recipe link
       </label>

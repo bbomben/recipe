@@ -1,26 +1,64 @@
-import { BlockedError, fetchPage } from "./fetch";
-import { pageTitle, parseJsonLd, type ParsedRecipe } from "./parse";
+import { aiConfigured, FETCH_PROMPT, PAGE_PROMPT, readRecipe } from "./ai";
+import { BlockedError, NotPublicError, fetchPage } from "./fetch";
+import { pageText, pageTitle, parseJsonLd, type ParsedRecipe } from "./parse";
+
+export type ImportMethod = "jsonld" | "ai";
 
 export type ImportResult =
-  | { ok: true; recipe: ParsedRecipe; finalUrl: string; method: "jsonld" }
+  | { ok: true; recipe: ParsedRecipe; finalUrl: string; method: ImportMethod; nutritionFromSite: boolean }
   | { ok: false; reason: string; blocked?: boolean; title?: string; finalUrl: string };
 
+/**
+ * Read a recipe from a link. In order: the page's schema.org data; the AI
+ * model reading the page text when there is none; and, when the site turns
+ * our server away, the model fetching the page itself.
+ */
 export async function importRecipe(url: string): Promise<ImportResult> {
   let page;
   try {
     page = await fetchPage(url);
   } catch (e) {
+    const blocked = e instanceof BlockedError;
     const reason = e instanceof Error ? e.message : "Couldn't open that page.";
-    return { ok: false, reason, blocked: e instanceof BlockedError, finalUrl: url };
+    if (e instanceof NotPublicError) return { ok: false, reason, finalUrl: url };
+    // Our server was turned away or the page didn't load: let the AI model try.
+    const viaAi = await fetchWithAi(url);
+    if (viaAi) return viaAi;
+    return { ok: false, reason, blocked, finalUrl: url };
   }
+
   const recipe = parseJsonLd(page.html);
-  if (recipe) return { ok: true, recipe, finalUrl: page.finalUrl, method: "jsonld" };
-  return {
-    ok: false,
+  if (recipe) {
+    return { ok: true, recipe, finalUrl: page.finalUrl, method: "jsonld", nutritionFromSite: Boolean(recipe.nutrition) };
+  }
+
+  const failed = {
+    ok: false as const,
     reason: "No recipe data found on that page.",
     title: pageTitle(page.html),
     finalUrl: page.finalUrl,
   };
+  const text = pageText(page.html);
+  // A near-empty page is built by JavaScript or is a bot check in disguise.
+  if (text.length < 400) return (await fetchWithAi(page.finalUrl)) ?? { ...failed, blocked: true };
+  const ai = await recipeFromText(page.finalUrl, text);
+  return ai ?? failed;
+}
+
+/** The AI model reads the text of a page we already have. */
+export async function recipeFromText(url: string, text: string): Promise<ImportResult | undefined> {
+  if (!aiConfigured()) return undefined;
+  const result = await readRecipe({ text: `${PAGE_PROMPT(url)}\n\n<page>\n${text}\n</page>` });
+  if (!result.ok) return undefined;
+  return { ok: true, recipe: result.recipe, finalUrl: url, method: "ai", nutritionFromSite: result.nutritionFromRecipe };
+}
+
+/** The model fetches the page from Google's or Anthropic's servers, for sites that block ours. */
+async function fetchWithAi(url: string): Promise<ImportResult | undefined> {
+  if (!aiConfigured()) return undefined;
+  const result = await readRecipe({ text: FETCH_PROMPT(url), fetchUrl: url });
+  if (!result.ok) return undefined;
+  return { ok: true, recipe: result.recipe, finalUrl: url, method: "ai", nutritionFromSite: result.nutritionFromRecipe };
 }
 
 /**
