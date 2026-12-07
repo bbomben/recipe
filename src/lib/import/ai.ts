@@ -1,9 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { ApiError, GoogleGenAI } from "@google/genai";
 import type { Nutrition, ParsedRecipe } from "./parse";
 
 /**
- * Claude reads recipes the structured data can't give us: photos, PDFs, pages
- * with no schema.org data, and pages that block our own server.
+ * An AI model reads recipes the structured data can't give us: photos, PDFs,
+ * pages with no schema.org data, and pages that block our own server.
+ *
+ * Gemini's free tier is used when GEMINI_API_KEY is set (free, but Google may
+ * use what's sent to improve its products). ANTHROPIC_API_KEY, the paid
+ * option, is used otherwise.
  */
 
 export type AiFailure = "setup" | "notrecipe" | "unreadable" | "busy";
@@ -11,7 +16,10 @@ export type AiResult =
   | { ok: true; recipe: ParsedRecipe; nutritionFromRecipe: boolean }
   | { ok: false; reason: AiFailure };
 
-const MODEL = "claude-opus-5-5";
+const CLAUDE_MODEL = "claude-opus-5-5";
+// A free-tier Gemini model that reads images and PDFs and can fetch pages
+// while answering in JSON. Override with GEMINI_MODEL if Google retires it.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash";
 const nullable = (type: string) => ({ type: [type, "null"] });
 
 const NUTRIENTS = {
@@ -92,7 +100,7 @@ export const PAGE_PROMPT = (url: string) => `Below is the text of the web page $
 Ignore the life story, ads, comments and links to other recipes: take the recipe itself.
 ${RULES}`;
 
-export const FETCH_PROMPT = (url: string) => `Fetch ${url} with the web_fetch tool and read the recipe on it.
+export const FETCH_PROMPT = (url: string) => `Open ${url} with your URL tool and read the recipe on it.
 Ignore the life story, ads, comments and links to other recipes: take the recipe itself.
 If the page can't be fetched or is a bot check, set found to false.
 ${RULES}`;
@@ -113,27 +121,93 @@ type Extracted = {
 };
 
 export function aiConfigured() {
-  return Boolean(process.env.ANTHROPIC_API_KEY);
+  return Boolean(process.env.GEMINI_API_KEY || process.env.ANTHROPIC_API_KEY);
 }
 
+export type AiFile = { mimeType: string; base64: string };
+
 /**
- * Ask Claude to read a recipe. With a hostname, Claude may fetch pages on that
- * site (and only that site) itself, for pages that turn our server away.
+ * Ask the model to read a recipe from files and/or text. With fetchUrl, the
+ * model may open that page itself, for pages that turn our server away.
  */
-export async function readRecipe(
-  content: Anthropic.Beta.BetaContentBlockParam[],
-  options: { fetchHost?: string } = {},
-): Promise<AiResult> {
-  if (!aiConfigured()) return { ok: false, reason: "setup" };
+export async function readRecipe(input: { files?: AiFile[]; text: string; fetchUrl?: string }): Promise<AiResult> {
+  let raw: string | AiFailure;
+  if (process.env.GEMINI_API_KEY) raw = await askGemini(input);
+  else if (process.env.ANTHROPIC_API_KEY) raw = await askClaude(input);
+  else return { ok: false, reason: "setup" };
+  if (raw === "setup" || raw === "busy" || raw === "unreadable" || raw === "notrecipe") return { ok: false, reason: raw };
+
+  let out: Extracted;
+  try {
+    out = JSON.parse(jsonPart(raw));
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  }
+  if (!out || !Array.isArray(out.ingredients) || !Array.isArray(out.steps)) return { ok: false, reason: "unreadable" };
+  return toRecipe(out);
+}
+
+/** The JSON object in a reply, without any code fence around it. */
+function jsonPart(text: string) {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  return start >= 0 && end > start ? text.slice(start, end + 1) : text;
+}
+
+async function askGemini({ files = [], text, fetchUrl }: { files?: AiFile[]; text: string; fetchUrl?: string }) {
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  try {
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: [
+        {
+          role: "user",
+          parts: [...files.map((f) => ({ inlineData: { mimeType: f.mimeType, data: f.base64 } })), { text }],
+        },
+      ],
+      config: {
+        responseMimeType: "application/json",
+        responseJsonSchema: SCHEMA,
+        maxOutputTokens: 16000,
+        ...(fetchUrl ? { tools: [{ urlContext: {} }] } : {}),
+      },
+    });
+    const reason = response.candidates?.[0]?.finishReason;
+    if (reason && reason !== "STOP") return "unreadable";
+    return response.text ?? "unreadable";
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 401 || error.status === 403) return "setup";
+      if (error.status === 429 || error.status >= 500) return "busy";
+      return "unreadable";
+    }
+    throw error;
+  }
+}
+
+async function askClaude({ files = [], text, fetchUrl }: { files?: AiFile[]; text: string; fetchUrl?: string }) {
   const client = new Anthropic();
-  const tools: Anthropic.Beta.BetaToolUnion[] | undefined = options.fetchHost
+  const content: Anthropic.Beta.BetaContentBlockParam[] = files.map((f) =>
+    f.mimeType === "application/pdf"
+      ? { type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: f.base64 } }
+      : {
+          type: "image" as const,
+          source: {
+            type: "base64" as const,
+            media_type: f.mimeType as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
+            data: f.base64,
+          },
+        },
+  );
+  content.push({ type: "text", text });
+  const tools: Anthropic.Beta.BetaToolUnion[] | undefined = fetchUrl
     ? [
         {
           type: "web_fetch_20260318",
           name: "web_fetch",
           max_uses: 2,
           max_content_tokens: 40_000,
-          allowed_domains: [options.fetchHost],
+          allowed_domains: [new URL(fetchUrl).hostname],
         },
       ]
     : undefined;
@@ -144,7 +218,7 @@ export async function readRecipe(
     // A long server-tool turn can pause; send it back so it carries on.
     for (let round = 0; round < 3; round++) {
       response = await client.beta.messages.create({
-        model: MODEL,
+        model: CLAUDE_MODEL,
         max_tokens: 16000,
         // If a safety check declines the request, retry on the model Anthropic
         // recommends for that case instead of failing.
@@ -158,28 +232,15 @@ export async function readRecipe(
       messages.push({ role: "assistant", content: response.content });
     }
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-      return { ok: false, reason: "setup" };
-    }
-    if (error instanceof Anthropic.RateLimitError || error instanceof Anthropic.InternalServerError) {
-      return { ok: false, reason: "busy" };
-    }
-    if (error instanceof Anthropic.BadRequestError) return { ok: false, reason: "unreadable" };
+    if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) return "setup";
+    if (error instanceof Anthropic.RateLimitError || error instanceof Anthropic.InternalServerError) return "busy";
+    if (error instanceof Anthropic.BadRequestError) return "unreadable";
     throw error;
   }
-
-  if (!response || response.stop_reason !== "end_turn") return { ok: false, reason: "unreadable" };
+  if (!response || response.stop_reason !== "end_turn") return "unreadable";
   // With tools, the answer is the last text block, after the fetch results.
-  const text = response.content.findLast((b) => b.type === "text");
-  if (!text || text.type !== "text") return { ok: false, reason: "unreadable" };
-
-  let out: Extracted;
-  try {
-    out = JSON.parse(text.text);
-  } catch {
-    return { ok: false, reason: "unreadable" };
-  }
-  return toRecipe(out);
+  const block = response.content.findLast((b) => b.type === "text");
+  return block && block.type === "text" ? block.text : "unreadable";
 }
 
 function toRecipe(out: Extracted): AiResult {

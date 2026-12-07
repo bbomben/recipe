@@ -11,7 +11,7 @@ const subscribe = () => () => {};
  */
 export function bookmarklet(origin: string) {
   // No recipe data on the page (or it's built by JavaScript): send the text
-  // the person can see instead, for Claude to read.
+  // the person can see instead, for the AI model to read.
   const code = `(()=>{var b=[].slice.call(document.querySelectorAll('script[type="application/ld+json"]')).map(function(s){return s.textContent}).filter(function(t){return /Recipe/.test(t)});var h=b.length?'#ld='+encodeURIComponent(JSON.stringify(b)):'#text='+encodeURIComponent((document.body.innerText||'').slice(0,100000));location.href='${origin}/?url='+encodeURIComponent(location.href)+h})()`;
   return `javascript:${code}`;
 }

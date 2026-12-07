@@ -34,7 +34,7 @@ export async function saveLink(formData: FormData) {
 
   // The bookmark button sends the page's recipe data along, for sites that
   // block our server. It is the person's own copy of a page they have open.
-  // With no recipe data, it sends the page's text for Claude to read.
+  // With no recipe data, it sends the page's text for the AI model to read.
   const fromPage = pageBlocks(formData.get("ld"));
   const recipe = fromPage ? recipeFromBlocks(fromPage) : undefined;
   const text = pageTextField(formData.get("text"));

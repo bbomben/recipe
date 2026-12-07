@@ -174,7 +174,7 @@ export function pageTitle(html: string): string | undefined {
 }
 
 /**
- * The readable text of a page, for Claude to read when it has no recipe data:
+ * The readable text of a page, for the AI model to read when it has no recipe data:
  * scripts, styles, menus and footers out, block breaks kept as new lines.
  */
 export function pageText(html: string): string {

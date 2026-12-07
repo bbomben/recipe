@@ -9,9 +9,9 @@ export type ImportResult =
   | { ok: false; reason: string; blocked?: boolean; title?: string; finalUrl: string };
 
 /**
- * Read a recipe from a link. In order: the page's schema.org data; Claude
- * reading the page text when there is none; and, when the site turns our
- * server away, Claude fetching the page itself.
+ * Read a recipe from a link. In order: the page's schema.org data; the AI
+ * model reading the page text when there is none; and, when the site turns
+ * our server away, the model fetching the page itself.
  */
 export async function importRecipe(url: string): Promise<ImportResult> {
   let page;
@@ -21,9 +21,9 @@ export async function importRecipe(url: string): Promise<ImportResult> {
     const blocked = e instanceof BlockedError;
     const reason = e instanceof Error ? e.message : "Couldn't open that page.";
     if (e instanceof NotPublicError) return { ok: false, reason, finalUrl: url };
-    // Our server was turned away or the page didn't load: let Claude try.
-    const viaClaude = await fetchWithClaude(url);
-    if (viaClaude) return viaClaude;
+    // Our server was turned away or the page didn't load: let the AI model try.
+    const viaAi = await fetchWithAi(url);
+    if (viaAi) return viaAi;
     return { ok: false, reason, blocked, finalUrl: url };
   }
 
@@ -40,29 +40,23 @@ export async function importRecipe(url: string): Promise<ImportResult> {
   };
   const text = pageText(page.html);
   // A near-empty page is built by JavaScript or is a bot check in disguise.
-  if (text.length < 400) return (await fetchWithClaude(page.finalUrl)) ?? { ...failed, blocked: true };
+  if (text.length < 400) return (await fetchWithAi(page.finalUrl)) ?? { ...failed, blocked: true };
   const ai = await recipeFromText(page.finalUrl, text);
   return ai ?? failed;
 }
 
-/** Claude reads the text of a page we already have. */
+/** The AI model reads the text of a page we already have. */
 export async function recipeFromText(url: string, text: string): Promise<ImportResult | undefined> {
   if (!aiConfigured()) return undefined;
-  const result = await readRecipe([{ type: "text", text: `${PAGE_PROMPT(url)}\n\n<page>\n${text}\n</page>` }]);
+  const result = await readRecipe({ text: `${PAGE_PROMPT(url)}\n\n<page>\n${text}\n</page>` });
   if (!result.ok) return undefined;
   return { ok: true, recipe: result.recipe, finalUrl: url, method: "ai", nutritionFromSite: result.nutritionFromRecipe };
 }
 
-/** Claude fetches the page from Anthropic's servers, for sites that block ours. */
-async function fetchWithClaude(url: string): Promise<ImportResult | undefined> {
+/** The model fetches the page from Google's or Anthropic's servers, for sites that block ours. */
+async function fetchWithAi(url: string): Promise<ImportResult | undefined> {
   if (!aiConfigured()) return undefined;
-  let host: string;
-  try {
-    host = new URL(url).hostname;
-  } catch {
-    return undefined;
-  }
-  const result = await readRecipe([{ type: "text", text: FETCH_PROMPT(url) }], { fetchHost: host });
+  const result = await readRecipe({ text: FETCH_PROMPT(url), fetchUrl: url });
   if (!result.ok) return undefined;
   return { ok: true, recipe: result.recipe, finalUrl: url, method: "ai", nutritionFromSite: result.nutritionFromRecipe };
 }
