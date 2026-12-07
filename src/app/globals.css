@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: #f5eee2;
+  --ink: #1f1a17;
+  --ember: #b8431f;
+  --butter: #f3d98b;
+  --background: var(--paper);
+  --foreground: var(--ink);
 }
 
 @theme inline {
@@ -12,15 +16,43 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+.brut-box {
+  border: 3px solid var(--ink);
+  box-shadow: 5px 5px 0 var(--ink);
+  background: #fffaf2;
+}
+
+.brut-input {
+  border: 3px solid var(--ink);
+  background: #fffaf2;
+  padding: 0.85rem 1rem;
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 1rem;
+  outline: none;
+}
+.brut-input:focus {
+  box-shadow: 5px 5px 0 var(--ember);
+}
+
+.brut-button {
+  border: 3px solid var(--ink);
+  background: var(--ember);
+  color: var(--paper);
+  padding: 0.85rem 1.5rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  box-shadow: 5px 5px 0 var(--ink);
+  cursor: pointer;
+  transition: transform 0.05s, box-shadow 0.05s;
+}
+.brut-button:active {
+  transform: translate(5px, 5px);
+  box-shadow: 0 0 0 var(--ink);
 }
