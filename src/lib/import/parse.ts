@@ -1,3 +1,5 @@
+import type { Categories } from "@/lib/categories";
+
 export type Ingredient = { text: string };
 export type Step = { text: string; section?: string };
 export type Nutrition = Partial<
@@ -17,6 +19,8 @@ export type ParsedRecipe = {
   steps: Step[];
   nutrition?: Nutrition;
   tags: string[];
+  /** Set when the AI model sorted the recipe; otherwise the rules do it on save. */
+  categories?: Categories;
 };
 
 type Json = Record<string, unknown>;

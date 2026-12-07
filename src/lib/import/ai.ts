@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { ApiError, GoogleGenAI } from "@google/genai";
 import type { Nutrition, ParsedRecipe } from "./parse";
+import { cleanCategories, DIETS, MAINS, MEALS } from "@/lib/categories";
 
 /**
  * An AI model reads recipes the structured data can't give us: photos, PDFs,
@@ -40,7 +41,7 @@ const SCHEMA = {
   additionalProperties: false,
   required: [
     "found", "title", "description", "servings", "servings_label", "prep_minutes",
-    "cook_minutes", "total_minutes", "ingredients", "steps", "tags", "nutrition",
+    "cook_minutes", "total_minutes", "ingredients", "steps", "tags", "categories", "nutrition",
   ],
   properties: {
     found: { type: "boolean", description: "False if there is no recipe here." },
@@ -69,6 +70,22 @@ const SCHEMA = {
       },
     },
     tags: { type: "array", items: { type: "string" }, description: "A few lowercase tags: meal, cuisine, main ingredient." },
+    categories: {
+      type: "object",
+      additionalProperties: false,
+      required: ["meals", "cuisines", "diets", "mains"],
+      description: "How to file the recipe, for filters.",
+      properties: {
+        meals: { type: "array", items: { type: "string", enum: [...MEALS] }, description: "One or two kinds of dish." },
+        cuisines: { type: "array", items: { type: "string" }, description: 'Zero to two lowercase cuisines, e.g. "italian", "middle eastern".' },
+        diets: {
+          type: "array",
+          items: { type: "string", enum: [...DIETS] },
+          description: "Every diet the recipe fits as written. high-protein means 25 g or more per serving; low-carb 15 g or less.",
+        },
+        mains: { type: "array", items: { type: "string", enum: [...MAINS] }, description: "One or two main ingredients." },
+      },
+    },
     nutrition: {
       type: "object",
       additionalProperties: false,
@@ -89,6 +106,7 @@ const RULES = `Transcribe the recipe into the schema.
 - Steps in order, one instruction per step, with any heading the recipe gives them in "section".
 - Leave a field null when the recipe doesn't say. Don't invent times, servings or ingredients.
 - If there are several recipes, take the main one.
+- File the recipe under categories: what kind of dish it is, its cuisine, the diets it fits as written, and its main ingredients.
 - Nutrition is per serving. If the recipe prints nutrition facts, copy them and set from_recipe to true. Otherwise estimate calories and macros for one serving from the ingredients and servings, using typical values for each ingredient, and set from_recipe to false.
 - If there is no recipe at all, set found to false and fill the rest with empty values.`;
 
@@ -117,6 +135,7 @@ type Extracted = {
   ingredients: string[];
   steps: { text: string; section: string | null }[];
   tags: string[];
+  categories?: { meals: string[]; cuisines: string[]; diets: string[]; mains: string[] };
   nutrition: { from_recipe: boolean } & Record<NutrientKey, number | null>;
 };
 
@@ -261,6 +280,7 @@ function toRecipe(out: Extracted): AiResult {
       .map((s) => ({ text: s.text.trim(), ...(s.section?.trim() ? { section: s.section.trim() } : {}) })),
     tags: [...new Set(out.tags.map((t) => t.trim().toLowerCase()).filter((t) => t && t.length < 30))].slice(0, 12),
     nutrition: nutrition(out.nutrition),
+    ...(out.categories ? { categories: cleanCategories(out.categories) } : {}),
   };
   if (!recipe.total_minutes && (recipe.prep_minutes || recipe.cook_minutes)) {
     recipe.total_minutes = (recipe.prep_minutes ?? 0) + (recipe.cook_minutes ?? 0);

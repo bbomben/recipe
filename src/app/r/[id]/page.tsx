@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { deleteRecipe } from "../../actions";
 import { Ingredients } from "./scaler";
+import { Filing } from "./filing";
 import type { Nutrition, Step } from "@/lib/import/parse";
 
 export const instant = false;
@@ -36,6 +37,16 @@ export default async function RecipePage({
   const supabase = await createClient();
   const { data: r } = await supabase.from("recipes").select("*").eq("id", id).maybeSingle();
   if (!r) notFound();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const mine = r.owner_id === user?.id;
+  const [{ data: cookbooks }, { data: entries }] = mine
+    ? await Promise.all([
+        supabase.from("cookbooks").select("id, title").eq("owner_id", user!.id).order("title"),
+        supabase.from("cookbook_recipes").select("cookbook_id").eq("recipe_id", r.id),
+      ])
+    : [{ data: [] }, { data: [] }];
   const steps = (r.steps ?? []) as Step[];
   const nutrition = r.nutrition as Nutrition | null;
   const times = [
@@ -123,10 +134,20 @@ export default async function RecipePage({
         </section>
       )}
 
+      {mine && (
+        <Filing
+          recipe={{ id: r.id, meals: r.meals ?? [], cuisines: r.cuisines ?? [], diets: r.diets ?? [], mains: r.mains ?? [] }}
+          cookbooks={cookbooks ?? []}
+          inCookbooks={(entries ?? []).map((e) => e.cookbook_id)}
+        />
+      )}
+
+      {mine && (
       <form action={deleteRecipe} className="border-t-4 border-[var(--ink)] pt-6">
         <input type="hidden" name="id" value={r.id} />
         <button className="font-mono text-sm uppercase underline">Delete this recipe</button>
       </form>
+      )}
     </main>
   );
 }

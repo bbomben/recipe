@@ -5,6 +5,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { importRecipe, recipeFromBlocks, recipeFromText, type ImportResult } from "@/lib/import";
 import { IMAGE_TYPES, recipeFromFiles, type UploadFile } from "@/lib/import/upload";
+import type { ParsedRecipe } from "@/lib/import/parse";
+import { categorize, cleanCategories, FACETS } from "@/lib/categories";
+
+/** A recipe's columns, with its categories: the AI model's when it sorted it, else the rules'. */
+function recipeColumns({ categories, ...recipe }: ParsedRecipe) {
+  return { ...recipe, ...(categories ?? categorize(recipe)) };
+}
 
 export async function saveLink(formData: FormData) {
   const raw = String(formData.get("url") ?? "").trim();
@@ -59,7 +66,7 @@ export async function saveLink(formData: FormData) {
   const row = result.ok
     ? {
         ...base,
-        ...result.recipe,
+        ...recipeColumns(result.recipe),
         // Null shows as an estimate.
         nutrition_source: result.recipe.nutrition && result.nutritionFromSite ? "site" : null,
         import_method: result.method,
@@ -130,7 +137,7 @@ export async function uploadRecipe(formData: FormData) {
       owner_id: user.id,
       source_url: null,
       source_name: pdf ? "your PDF" : files.length > 1 ? "your photos" : "your photo",
-      ...result.recipe,
+      ...recipeColumns(result.recipe),
       // A printed nutrition panel counts as the source; otherwise it's an estimate.
       nutrition_source: result.recipe.nutrition && result.nutritionFromRecipe ? "site" : null,
       import_method: "ai",
@@ -148,4 +155,121 @@ export async function deleteRecipe(formData: FormData) {
   await supabase.from("recipes").delete().eq("id", id);
   revalidatePath("/");
   redirect("/");
+}
+
+/** Save the categories the person picked on a recipe's page. */
+export async function updateCategories(formData: FormData) {
+  const id = String(formData.get("id"));
+  const picked = Object.fromEntries(
+    FACETS.map((f) => [
+      f.key,
+      formData
+        .getAll(f.key)
+        .flatMap((v) => String(v).split(","))
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ]),
+  );
+  const supabase = await createClient();
+  await supabase.from("recipes").update(cleanCategories(picked)).eq("id", id);
+  revalidatePath("/");
+  revalidatePath(`/r/${id}`);
+}
+
+async function signedIn() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+  return { supabase, user };
+}
+
+const uuids = (raw: FormDataEntryValue[]) =>
+  [...new Set(raw.flatMap((v) => String(v).split(",")).filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
+
+/**
+ * Put the chosen recipes in a cookbook: an existing one, or a new one named in
+ * the form. Recipes already in it stay where they are; new ones go at the end,
+ * in the order they were picked.
+ */
+export async function addToCookbook(formData: FormData) {
+  const { supabase, user } = await signedIn();
+  const ids = uuids(formData.getAll("ids"));
+  let cookbookId = String(formData.get("cookbook") ?? "");
+  const title = String(formData.get("title") ?? "").trim().slice(0, 80);
+
+  if (cookbookId === "new" || !cookbookId) {
+    if (!title) redirect("/?error=cookbook-name");
+    const { data, error } = await supabase.from("cookbooks").insert({ owner_id: user.id, title }).select("id").single();
+    if (error || !data) redirect("/?error=save");
+    cookbookId = data.id;
+  }
+  if (ids.length) {
+    await supabase.from("cookbook_recipes").upsert(
+      ids.map((recipe_id, n) => ({ cookbook_id: cookbookId, recipe_id, position: n })),
+      { onConflict: "cookbook_id,recipe_id", ignoreDuplicates: true },
+    );
+  }
+  revalidatePath("/");
+  revalidatePath(`/c/${cookbookId}`);
+  redirect(`/c/${cookbookId}`);
+}
+
+export async function removeFromCookbook(formData: FormData) {
+  const { supabase } = await signedIn();
+  const cookbookId = String(formData.get("cookbook"));
+  const ids = uuids(formData.getAll("ids"));
+  if (ids.length) await supabase.from("cookbook_recipes").delete().eq("cookbook_id", cookbookId).in("recipe_id", ids);
+  revalidatePath("/");
+  revalidatePath(`/c/${cookbookId}`);
+}
+
+export async function updateCookbook(formData: FormData) {
+  const { supabase } = await signedIn();
+  const id = String(formData.get("id"));
+  const title = String(formData.get("title") ?? "").trim().slice(0, 80);
+  const description = String(formData.get("description") ?? "").trim().slice(0, 500) || null;
+  if (title) await supabase.from("cookbooks").update({ title, description }).eq("id", id);
+  revalidatePath("/");
+  revalidatePath(`/c/${id}`);
+}
+
+export async function deleteCookbook(formData: FormData) {
+  const { supabase } = await signedIn();
+  const id = String(formData.get("id"));
+  // The recipes stay in the library; only the cookbook goes.
+  await supabase.from("cookbooks").delete().eq("id", id);
+  revalidatePath("/");
+  redirect("/");
+}
+
+/** From a recipe's page: tick the cookbooks it belongs in. */
+export async function setRecipeCookbooks(formData: FormData) {
+  const { supabase, user } = await signedIn();
+  const recipeId = String(formData.get("id"));
+  const wanted = new Set(uuids(formData.getAll("cookbooks")));
+  const { data: mine } = await supabase.from("cookbooks").select("id").eq("owner_id", user.id);
+  const { data: current } = await supabase.from("cookbook_recipes").select("cookbook_id").eq("recipe_id", recipeId);
+  const owned = new Set((mine ?? []).map((c) => c.id));
+  const had = new Set((current ?? []).map((c) => c.cookbook_id).filter((id) => owned.has(id)));
+  const add = [...wanted].filter((id) => owned.has(id) && !had.has(id));
+  const remove = [...had].filter((id) => !wanted.has(id));
+  if (add.length) {
+    await supabase
+      .from("cookbook_recipes")
+      .upsert(add.map((cookbook_id) => ({ cookbook_id, recipe_id: recipeId, position: 0 })), {
+        onConflict: "cookbook_id,recipe_id",
+        ignoreDuplicates: true,
+      });
+  }
+  if (remove.length) await supabase.from("cookbook_recipes").delete().eq("recipe_id", recipeId).in("cookbook_id", remove);
+  const title = String(formData.get("title") ?? "").trim().slice(0, 80);
+  if (title) {
+    const { data } = await supabase.from("cookbooks").insert({ owner_id: user.id, title }).select("id").single();
+    if (data) await supabase.from("cookbook_recipes").insert({ cookbook_id: data.id, recipe_id: recipeId, position: 0 });
+  }
+  revalidatePath("/");
+  revalidatePath(`/r/${recipeId}`);
+  for (const id of [...add, ...remove]) revalidatePath(`/c/${id}`);
 }
