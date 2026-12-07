@@ -42,7 +42,7 @@ export default async function RecipePage({
     ["Prep", time(r.prep_minutes)],
     ["Cook", time(r.cook_minutes)],
     ["Total", time(r.total_minutes)],
-    ["Serves", r.servings_label ?? r.servings],
+    ["Recipe makes", r.servings_label ?? r.servings],
   ].filter(([, v]) => v);
 
   return (

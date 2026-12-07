@@ -36,7 +36,8 @@ export function scaleLine(text: string, factor: number) {
 }
 
 export function Ingredients({ items, servings }: { items: { text: string }[]; servings: number | null }) {
-  const [count, setCount] = useState(servings ?? 1);
+  // Default to one person; the original yield is shown for reference.
+  const [count, setCount] = useState(1);
   const factor = servings ? count / servings : count;
   return (
     <section className="flex flex-col gap-4">
@@ -47,7 +48,7 @@ export function Ingredients({ items, servings }: { items: { text: string }[]; se
             −
           </button>
           <span className="min-w-20 text-center text-sm uppercase">
-            {servings ? `${count} serv.` : `×${count}`}
+            {servings ? `${count} ${count === 1 ? "person" : "people"}` : `×${count}`}
           </span>
           <button className="brut-step" aria-label="More servings" onClick={() => setCount((c) => c + 1)}>
             +
